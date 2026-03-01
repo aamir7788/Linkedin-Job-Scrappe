@@ -1,0 +1,409 @@
+{
+  "name": "LinkedIn Job Scraper - UI/UX Designer",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/curious_coder~linkedin-jobs-scraper/runs?token=YOUR_APIFY_TOKEN",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searchQueries\": [\n    \"UI Designer remote\",\n    \"UX Designer remote\",\n    \"Product Designer remote\",\n    \"UI/UX Designer remote\"\n  ],\n  \"location\": \"Worldwide\",\n  \"jobType\": [\"Full-time\", \"Contract\"],\n  \"experienceLevel\": [\"Entry level\", \"Associate\", \"Mid-Senior level\"],\n  \"workType\": [\"Remote\"],\n  \"maxItems\": 100,\n  \"proxy\": {\n    \"useApifyProxy\": true\n  }\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "apify-start-scraper",
+      "name": "Start Apify Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "id": "wait-for-scraper",
+      "name": "Wait for Scraper",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/acts/curious_coder~linkedin-jobs-scraper/runs/{{ $json.data.id }}/dataset/items?token=YOUR_APIFY_TOKEN",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "apify-get-results",
+      "name": "Get Scraper Results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "filter-remote-1",
+              "leftValue": "={{ $json.workType }}",
+              "rightValue": "Remote",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "filter-remote",
+      "name": "Filter Remote Jobs",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and clean job data\nconst jobs = [];\n\nfor (const item of $input.all()) {\n  const job = item.json;\n  \n  // Create unique job ID from URL or combination of fields\n  const jobId = job.jobId || job.id || \n    Buffer.from(`${job.title}-${job.company}-${job.postedAt}`).toString('base64').slice(0, 20);\n  \n  jobs.push({\n    jobId: jobId,\n    title: job.title || '',\n    company: job.companyName || job.company || '',\n    location: job.location || job.workType || 'Remote',\n    url: job.jobUrl || job.link || '',\n    postedDate: job.postedAt || job.publishedAt || new Date().toISOString(),\n    description: (job.description || '').slice(0, 5000), // Limit description length\n    salary: job.salary || job.salaryInfo || '',\n    experienceLevel: job.experienceLevel || '',\n    employmentType: job.employmentType || job.jobType || '',\n    applicants: job.applicants || '',\n    status: 'New',\n    tailoredSummary: '',\n    coverLetter: '',\n    scrapedAt: new Date().toISOString()\n  });\n}\n\nreturn jobs.map(job => ({ json: job }));"
+      },
+      "id": "clean-job-data",
+      "name": "Clean Job Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1IMRLifI9pEH_UsPHX5OoCOEtLErlGamwqLj6wHYYiWQ/edit?gid=0#gid=0"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0"
+        },
+        "options": {}
+      },
+      "id": "read-existing-jobs",
+      "name": "Read Existing Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1320, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "iEmucGq1mgT6ERlm",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get new jobs from previous node\nconst newJobs = $('Clean Job Data').all();\n\n// Get existing jobs from Google Sheets\nconst existingJobs = $('Read Existing Jobs').all();\n\n// Create a Set of existing job IDs for fast lookup\nconst existingIds = new Set(\n  existingJobs.map(item => item.json.jobId || item.json['Job ID'])\n);\n\n// Filter out duplicates\nconst uniqueJobs = newJobs.filter(job => !existingIds.has(job.json.jobId));\n\nconsole.log(`Found ${newJobs.length} jobs, ${uniqueJobs.length} are new`);\n\nreturn uniqueJobs;"
+      },
+      "id": "deduplicate-jobs",
+      "name": "Deduplicate Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-has-jobs",
+              "leftValue": "={{ $json.jobId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-has-new-jobs",
+      "name": "Has New Jobs?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1760, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENROUTER_API_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"openai/gpt-4-turbo\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a professional CV writer and career coach. Generate tailored content for job applications.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Based on this job posting, create:\\n1. 3-5 tailored CV bullet points highlighting relevant skills\\n2. A personalized cover letter opening paragraph (2-3 sentences)\\n\\nMy Background:\\n- Role: UI/UX Designer\\n- Skills: Figma, Adobe XD, User Research, Prototyping, Wireframing, Design Systems, Responsive Design\\n- Experience: Creating user-centered designs, conducting usability testing, collaborating with developers\\n\\nJob Title: {{ $json.title }}\\nCompany: {{ $json.company }}\\nJob Description: {{ $json.description.slice(0, 2000) }}\\n\\nRespond in JSON format:\\n{\\n  \\\"cvBullets\\\": [\\\"bullet1\\\", \\\"bullet2\\\", ...],\\n  \\\"coverLetterOpening\\\": \\\"opening paragraph\\\"\\n}\"\n    }\n  ],\n  \"temperature\": 0.7,\n  \"max_tokens\": 1000\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "ai-tailor-cv",
+      "name": "AI Tailor CV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1980, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response and combine with job data\nconst jobData = $('Has New Jobs?').item.json;\nconst aiResponse = $json;\n\nlet tailoredSummary = '';\nlet coverLetter = '';\n\ntry {\n  const content = aiResponse.choices[0].message.content;\n  // Try to parse as JSON\n  const parsed = JSON.parse(content);\n  tailoredSummary = parsed.cvBullets ? parsed.cvBullets.join('\\n• ') : content;\n  coverLetter = parsed.coverLetterOpening || '';\n} catch (e) {\n  // If not JSON, use raw content\n  tailoredSummary = aiResponse.choices?.[0]?.message?.content || 'AI processing failed';\n}\n\nreturn [{\n  json: {\n    ...jobData,\n    tailoredSummary: '• ' + tailoredSummary,\n    coverLetter: coverLetter\n  }\n}];"
+      },
+      "id": "parse-ai-response",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 200]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1IMRLifI9pEH_UsPHX5OoCOEtLErlGamwqLj6wHYYiWQ/edit?gid=0#gid=0"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Job ID": "={{ $json.jobId }}",
+            "Title": "={{ $json.title }}",
+            "Company": "={{ $json.company }}",
+            "Location": "={{ $json.location }}",
+            "URL": "={{ $json.url }}",
+            "Posted Date": "={{ $json.postedDate }}",
+            "Description": "={{ $json.description }}",
+            "Status": "={{ $json.status }}",
+            "Tailored Summary": "={{ $json.tailoredSummary }}",
+            "Cover Letter": "={{ $json.coverLetter }}",
+            "Scraped At": "={{ $json.scrapedAt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {"id": "Job ID", "displayName": "Job ID", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Title", "displayName": "Title", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Company", "displayName": "Company", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Location", "displayName": "Location", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "URL", "displayName": "URL", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Posted Date", "displayName": "Posted Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Description", "displayName": "Description", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Tailored Summary", "displayName": "Tailored Summary", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Cover Letter", "displayName": "Cover Letter", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true},
+            {"id": "Scraped At", "displayName": "Scraped At", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true}
+          ]
+        },
+        "options": {}
+      },
+      "id": "append-to-sheet",
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2420, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "iEmucGq1mgT6ERlm",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "no-new-jobs",
+      "name": "No New Jobs",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1980, 400]
+    }
+  ],
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [
+          {
+            "node": "Start Apify Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Apify Scraper": {
+      "main": [
+        [
+          {
+            "node": "Wait for Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Scraper": {
+      "main": [
+        [
+          {
+            "node": "Get Scraper Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Scraper Results": {
+      "main": [
+        [
+          {
+            "node": "Filter Remote Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Remote Jobs": {
+      "main": [
+        [
+          {
+            "node": "Clean Job Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Job Data": {
+      "main": [
+        [
+          {
+            "node": "Read Existing Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Existing Jobs": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate Jobs": {
+      "main": [
+        [
+          {
+            "node": "Has New Jobs?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Jobs?": {
+      "main": [
+        [
+          {
+            "node": "AI Tailor CV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Tailor CV": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null
+}
